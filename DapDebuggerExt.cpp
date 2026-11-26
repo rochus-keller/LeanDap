@@ -55,7 +55,11 @@ bool DebuggerExt::open(const QString& programPath, const QString& adapterPath, c
 
     // Handshake
     QJsonObject initRes = sendAndWait("initialize");
-    if (initRes.isEmpty() || !initRes.value("success").toBool()) return false;
+    if( initRes.isEmpty() || !initRes.value("success").toBool() )
+    {
+        close();
+        return false;
+    }
 
     // Launch
     QJsonObject launchArgs;
@@ -71,10 +75,22 @@ bool DebuggerExt::open(const QString& programPath, const QString& adapterPath, c
     }
 
     QJsonObject launchRes = sendAndWait("launch", launchArgs);
-    if (launchRes.isEmpty() || !launchRes.value("success").toBool()) return false;
+    if( launchRes.isEmpty() || !launchRes.value("success").toBool() )
+    {
+        close();
+        return false;
+    }
+    QHash<QString,QSet<int> >::const_iterator bp = m_breakpoints.constBegin();
+    for( ; bp != m_breakpoints.constEnd(); ++bp )
+        syncBreakpoints(bp.key());
 
     // Configuration Done (Starts the target)
-    sendAndWait("configurationDone");
+    const QJsonObject configured = sendAndWait("configurationDone");
+    if( !configured.value("success").toBool() )
+    {
+        close();
+        return false;
+    }
     return true;
 }
 
@@ -180,10 +196,7 @@ void DebuggerExt::processBuffer()
 void DebuggerExt::onReadyReadStandardError()
 {
     QString logs = QString::fromUtf8(m_process->readAllStandardError());
-    DebuggerEvent evt;
-    evt.kind = DebuggerEvent::LOG_MESSAGE;
-    evt.message = logs.trimmed();
-    emit sigEvent(evt);
+    emit sigLog(logs.trimmed());
 }
 
 void DebuggerExt::onProcessError(QProcess::ProcessError error)

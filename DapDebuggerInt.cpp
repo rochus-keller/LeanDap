@@ -43,7 +43,7 @@ void DebuggerInt::transmitRequest(const QJsonObject& request)
     }
 }
 
-bool DebuggerInt::open(const QString& programPath, const QStringList &args, bool stopAtEntry)
+bool DebuggerInt::open(const QString& programPath, const QStringList &args, bool stopAtEntry, const QString& entryPoint)
 {
     // Reset base class state
     m_pendingResponses.clear();
@@ -63,6 +63,8 @@ bool DebuggerInt::open(const QString& programPath, const QStringList &args, bool
     QJsonObject launchArgs;
     launchArgs.insert("program", programPath);
     launchArgs.insert("stopAtEntry", stopAtEntry); // Tell the adapter to pause
+    if( !entryPoint.isEmpty() )
+        launchArgs.insert("entryPoint",entryPoint);
 
     if (!args.isEmpty()) {
         QJsonArray argsArray;

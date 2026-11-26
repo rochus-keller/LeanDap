@@ -4,7 +4,7 @@ LeanDap is a lightweight, standalone Debug Adapter Protocol (DAP) to GDB/MI adap
 
 It bridges the gap between modern IDE debugging interfaces (which speak JSON-based DAP) and the GNU Debugger (which speaks the asynchronous, text-based GDB/MI protocol). It includes both the standalone adapter executable (`leandap`) and drop-in Qt client classes (`DapClient` and `DapDebugger`) for embedding a C++ debugger into an IDE.
 
-## Motivation & Pain Points Addressed
+## Goals
 
 Integrating C/C++ debugging into a custom IDE is notoriously difficult. The standard tool, GDB, communicates via the Machine Interface (GDB/MI). However:
 
@@ -12,42 +12,34 @@ Integrating C/C++ debugging into a custom IDE is notoriously difficult. The stan
 2. Existing DAP Adapters are bloated. Adapters like Microsoft's `cppdbg` or `CodeLLDB` are massive. They often require Node.js, Python, or bleeding-edge C++11/14/17 toolchains to compile and run. 
 3. Pipes and Threading Issues: Reading `stdin`/`stdout` pipelines asynchronously across different operating systems without blocking the main thread or using modern `<thread>` primitives is not trivial.
 
-**LeanDap**
-
-* **is native & lean:** it has zero dependencies outside of the core Qt framework. It complies strictly with C++98, meaning it can be compiled on legacy toolchains or embedded systems.
-* **abstracts GDB/MI:** it translates standard DAP JSON requests into GDB tokens, handles the asynchronous event queue, and parses MI variable objects into clean tree structures.
-* **Synchronous-feeling Client API:** provides a native Qt client class (`DapDebugger`) that allows IDE developers to write linear, blocking-style debugging code without actually freezing the IDE's GUI thread.
 
 ## Features Implemented
 
-* **Lifecycle Management:** Start, attach, configure, and safely terminate GDB child processes.
-* **Execution Control:** Continue, Step Over (`next`), Step Into (`step`), Step Out (`finish`), and Pause.
-* **Breakpoints:** Insert and remove breakpoints by file and line number.
-* **Stack Inspection:** Retrieve thread lists and complete call stacks/frames.
-* **Local Variables:** Fetch variables for specific stack frames.
-* **Complex Variable Expansion:** Lazily evaluates pointers, arrays, structs, and classes using GDB Variable Objects (`-var-create`, `-var-list-children`), allowing users to expand complex memory trees in the IDE.
-* **Robust I/O:** Utilizes a dedicated background thread for blocking OS-level pipe reads to prevent `QSocketNotifier` pipe-closure bugs on Windows/macOS.
+* Start, attach, configure, and safely terminate GDB child processes.
+* Continue, Step Over (`next`), Step Into (`step`), Step Out (`finish`), and Pause.
+* Insert and remove breakpoints by file and line number.
+* Retrieve thread lists and complete call stacks/frames.
+* Fetch variables for specific stack frames.
+* Lazily evaluates pointers, arrays, structs, and classes using GDB Variable Objects (`-var-create`, `-var-list-children`), allowing users to expand complex memory trees in the IDE.
+* Utilizes a dedicated background thread for blocking OS-level pipe reads to prevent `QSocketNotifier` pipe-closure bugs on Windows/macOS.
 
 ## Architecture
 
 This project consists of three main ways to interact with the debugger:
 
-1. **`leandap`** (Standalone Adapter Executable): A CLI application that reads DAP JSON from `stdin` and writes DAP JSON to `stdout`. It manages the actual `gdb` process. This executable can be plugged into *any* DAP-compliant IDE (like VS Code).
-2. **`DapClient`** (Low-Level IDE Integration): A Qt class that spawns `leandap` as a child process. It exposes a raw asynchronous API where you send and receive Qt JSON objects (Events and Responses).
-3. **`DapDebugger`** (High-Level IDE Integration): A synchronous, strongly-typed wrapper around `DapClient`. It completely hides the JSON DAP protocol, providing clean methods like `getStack()` or `stepOver()`, utilizing a local `QEventLoop` to safely wait for GDB responses without locking the UI.
+1. A CLI application that reads DAP JSON from `stdin` and writes DAP JSON to `stdout`. It manages the actual `gdb` process. This executable can be plugged into *any* DAP-compliant IDE (like VS Code).
+2. *A Qt class that spawns `leandap` as a child process. It exposes a raw asynchronous API where you send and receive Qt JSON objects (Events and Responses).
+3. A synchronous, strongly-typed wrapper around `DapClient`. It completely hides the JSON DAP protocol, providing clean methods like `getStack()` or `stepOver()`, utilizing a local `QEventLoop` to safely wait for GDB responses without locking the UI.
 
 ## Building
 
-### Option 1: qmake
 Standard Qt build process:
 ```bash
 qmake leandap.pro
 make
 ```
 
-### Option 2 (pending): BUSY & LeanQt
-The project will add the [BUSY](https://github.com/rochus-keller/Busy) build system and [LeanQt](https://github.com/rochus-keller/LeanQt). LeanQt provides a stripped-down Qt5 environment perfect for lightweight C++98 applications.
-
+BUSY build is pending.
 
 ## Usage
 
@@ -85,15 +77,15 @@ while the latter fully integrates the adapter into the IDE.
 ```cpp
 #include "DapDebugger.h" // Int or Ext suffix
 
-// 1. Setup
+// Setup
 Debugger* debugger = new Debugger(this); // again Int or Ext suffix
 connect(debugger, SIGNAL(sigEvent(Dap::DebuggerEvent)), this, SLOT(onDebuggerEvent(Dap::DebuggerEvent)));
 
-// 2. Start Debugging
+// Start Debugging
 debugger->open("/path/to/my_app", "/path/to/leandap"); // the second argument is only used for DebuggerInt!
 debugger->addBreakpoint("main.cpp", 42);
 
-// ... Inside your event handler ...
+// Inside your event handler
 void MyIDE::onDebuggerEvent(const Dap::DebuggerEvent& event) 
 {
     if (event.kind == Dap::DebuggerEvent::TARGET_STOPPED) {
@@ -121,13 +113,10 @@ void MyIDE::onDebuggerEvent(const Dap::DebuggerEvent& event)
 
 ## References
 
-* **Debug Adapter Protocol (DAP) Specification:** [https://microsoft.github.io/debug-adapter-protocol/](https://microsoft.github.io/debug-adapter-protocol/)
-* **GDB/MI Interface Documentation:** [https://sourceware.org/gdb/onlinedocs/gdb/GDB_002fMI.html](https://sourceware.org/gdb/onlinedocs/gdb/GDB_002fMI.html)
+* Debug Adapter Protocol (DAP) Specification: https://microsoft.github.io/debug-adapter-protocol
+* GDB/MI Interface Documentation: https://sourceware.org/gdb/onlinedocs/gdb/GDB_002fMI.html
 
 ## License
 
 This project is licensed under the GNU General Public License (GPL) version 2.0 or 3.0.
 
-This software may be used under the terms of the GNU General Public License (GPL) versions 2.0 or 3.0 as published by the Free Software Foundation and appearing in the file `LICENSE.GPL` included in the packaging of this file. Please review the following information to ensure GNU General Public Licensing requirements will be met:
-* http://www.fsf.org/licensing/licenses/info/GPLv2.html
-* http://www.gnu.org/copyleft/gpl.html

@@ -68,6 +68,11 @@ bool DebuggerBase::suspend()
     return res.value("success").toBool();
 }
 
+bool DebuggerBase::restart()
+{
+    return sendAndWait("restart").value("success").toBool();
+}
+
 bool DebuggerBase::addBreakpoint(const QString& file, int line)
 {
      m_breakpoints[file].insert(line);
@@ -165,26 +170,55 @@ QList<Frame> DebuggerBase::getStack(int threadId)
     Child Variable (e.g., p1.health = 100;)
     */
 
-QList<Variable> DebuggerBase::getVariables(int frameId, int variablesReference)
+QList<Scope> DebuggerBase::getScopes(int frameId)
+{
+    QList<Scope> result;
+    QJsonObject args;
+    args.insert("frameId",frameId);
+    const QJsonObject response = sendAndWait("scopes",args);
+    if( !response.value("success").toBool() )
+        return result;
+    const QJsonArray scopes = response.value("body").toObject().value("scopes").toArray();
+    for( int i = 0; i < scopes.size(); i++ )
+    {
+        const QJsonObject object = scopes[i].toObject();
+        Scope scope;
+        scope.name = object.value("name").toString();
+        scope.presentationHint = object.value("presentationHint").toString();
+        scope.variablesReference = object.value("variablesReference").toInt();
+        scope.expensive = object.value("expensive").toBool();
+        result.append(scope);
+    }
+    return result;
+}
+
+QList<Variable> DebuggerBase::getVariables(int frameId, int variablesReference, int start, int count)
 {
     QList<Variable> result;
     int targetRef = variablesReference;
 
-    // If variablesReference == 0, we need to ask for the scopes of the frame first to get the Locals ID
-    if (targetRef == 0) {
-        QJsonObject scopesRes = sendAndWait("scopes", QJsonObject{{"frameId", frameId}});
-        if (!scopesRes.value("success").toBool())
-            return result;
-
-        QJsonArray scopes = scopesRes.value("body").toObject().value("scopes").toArray();
+    if( targetRef == 0 )
+    {
+        const QList<Scope> scopes = getScopes(frameId);
         if (scopes.isEmpty())
             return result;
 
-        targetRef = scopes[0].toObject().value("variablesReference").toInt();
+        targetRef = scopes.first().variablesReference;
+        foreach( const Scope& scope, scopes )
+            if( scope.presentationHint == "locals" || scope.name == "Locals" )
+            {
+                targetRef = scope.variablesReference;
+                break;
+            }
     }
 
-    // Now fetch the actual variables
-    QJsonObject varRes = sendAndWait("variables", QJsonObject{{"variablesReference", targetRef}});
+    QJsonObject args;
+    args.insert("variablesReference",targetRef);
+    if( start > 0 )
+        args.insert("start",start);
+    if( count > 0 )
+        args.insert("count",count);
+    QJsonObject varRes = sendAndWait("variables",args);
     if (varRes.value("success").toBool()) {
         QJsonArray vars = varRes.value("body").toObject().value("variables").toArray();
         for (int i = 0; i < vars.size(); ++i) {
@@ -194,10 +228,30 @@ QList<Variable> DebuggerBase::getVariables(int frameId, int variablesReference)
             v.type = vObj.value("type").toString();
             v.value = vObj.value("value").toString();
             v.variablesReference = vObj.value("variablesReference").toInt();
+            v.indexedVariables = vObj.value("indexedVariables").toInt();
+            v.memoryReference = vObj.value("memoryReference").toString();
+            v.readOnly = vObj.value("presentationHint").toObject().value("attributes").toArray().
+                    contains(QJsonValue("readOnly"));
             result.append(v);
         }
     }
     return result;
+}
+
+bool DebuggerBase::setVariable(int variablesReference, const QString& name, const QString& value, QString* error)
+{
+    QJsonObject args;
+    args.insert("variablesReference",variablesReference);
+    args.insert("name",name);
+    args.insert("value",value);
+    const QJsonObject response = sendAndWait("setVariable",args);
+    if( !response.value("success").toBool() )
+    {
+        if( error )
+            *error = response.value("message").toString("Cannot set variable");
+        return false;
+    }
+    return true;
 }
 
 bool DebuggerBase::syncBreakpoints(const QString& file)
@@ -280,6 +334,8 @@ void DebuggerBase::handleIncomingMessage(const QJsonObject& msg)
     QString type = msg.value("type").toString();
 
     if (type == "response") {
+        if( msg.value("command").toString() == "initialize" )
+            m_capabilities = msg.value("body").toObject();
         int reqSeq = msg.value("request_seq").toInt();
         m_pendingResponses.insert(reqSeq, msg);
     }
@@ -288,9 +344,13 @@ void DebuggerBase::handleIncomingMessage(const QJsonObject& msg)
         DebuggerEvent evt;
 
         if (evtName == "stopped") {
+            const QJsonObject body = msg.value("body").toObject();
             evt.kind = DebuggerEvent::Stopped;
-            evt.threadId = msg.value("body").toObject().value("threadId").toInt();
-            evt.reason = msg.value("body").toObject().value("reason").toString();
+            evt.threadId = body.value("threadId").toInt(1);
+            evt.reason = body.value("reason").toString();
+            const QString text = body.value("text").toString();
+            if( !text.isEmpty() )
+                emit sigLog(text);
             emit sigEvent(evt);
         } else if (evtName == "continued") {
             evt.kind = DebuggerEvent::Continued;
@@ -321,7 +381,7 @@ void DebuggerBase::handleIncomingMessage(const QJsonObject& msg)
 #else
             const QString cat = msg.value("body").toObject().value("category").toString();
             const QString txt = msg.value("body").toObject().value("output").toString();
-            if( cat == "stdout" )
+            if( cat == "stdout" || cat == "stderr" )
                 emit sigLog(txt);
             else if ( cat == "console" )
                 qDebug() << "GDB console" << txt.trimmed().toUtf8().constData();

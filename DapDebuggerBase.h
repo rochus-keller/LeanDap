@@ -37,6 +37,8 @@ namespace Dap {
             Finished, // debug session finished
         };
 
+        DebuggerEvent(): kind(Initialized), threadId(1) {}
+
         EventKind kind;
         int threadId;
         QString reason; // "breakpoint", "step", exit code, etc.
@@ -56,6 +58,18 @@ namespace Dap {
         QString type;
         QString value;
         int variablesReference; // >0 means it has children (complex variable)
+        int indexedVariables;
+        bool readOnly;
+        QString memoryReference;
+        Variable(): variablesReference(0), indexedVariables(0), readOnly(false) {}
+    };
+
+    struct Scope
+    {
+        QString name, presentationHint;
+        int variablesReference;
+        bool expensive;
+        Scope(): variablesReference(0), expensive(false) {}
     };
     
     class DebuggerBase : public QObject
@@ -66,12 +80,15 @@ namespace Dap {
         virtual ~DebuggerBase();
 
         virtual bool isOpen() const = 0;
+        virtual void close() = 0;
 
         bool resume();
         bool stepIn(int threadId = 1);
         bool stepOver(int threadId = 1);
         bool stepOut(int threadId = 1);
         bool suspend();
+        bool restart();
+        const QJsonObject& capabilities() const { return m_capabilities; }
 
         bool addBreakpoint(const QString& file, int line);
         bool removeBreakpoint(const QString& file, int line);
@@ -81,7 +98,9 @@ namespace Dap {
 
         QList<int> allThreads();
         QList<Frame> getStack(int threadId = 1);
-        QList<Variable> getVariables(int frameId, int variablesReference = 0);
+        QList<Scope> getScopes(int frameId);
+        QList<Variable> getVariables(int frameId, int variablesReference = 0, int start = 0, int count = 0);
+        bool setVariable(int variablesReference, const QString& name, const QString& value, QString* error = 0);
 
     signals:
         void sigError(const QString& msg);
@@ -101,6 +120,7 @@ namespace Dap {
         int sendRequestAsync(const QString& command, const QJsonObject& arguments = QJsonObject());
 
         int m_sequence;
+        QJsonObject m_capabilities;
         QHash<int, QJsonObject> m_pendingResponses;
         QHash<QString, QSet<int> > m_breakpoints;
         QSet<QString> m_functionBreakpoints;

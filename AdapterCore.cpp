@@ -144,6 +144,7 @@ void AdapterCore::processLaunch(const QJsonObject& message)
 
     // Check if the IDE requested us to stop at the entry point
     m_breakAtStart = args.value("stopAtEntry").toBool(false);
+    m_entryPoint = args.value("entryPoint").toString();
 
     // Load the binary, but DO NOT run it yet.
     m_gdb->sendCommand(-1, "-file-exec-and-symbols \"" + program + "\"");
@@ -206,9 +207,21 @@ void AdapterCore::processConfigurationDone(const QJsonObject& message)
 {
     // The IDE is done setting up. Now we run the program
     int token = m_gdbTokenSeq++;
-    m_pendingRequests.insert(token, message);
-
-    m_gdb->sendCommand(token, QString("-exec-run %1").arg(m_breakAtStart ? "--start": ""));
+    QJsonObject request = message;
+    if( m_breakAtStart && !m_entryPoint.isEmpty() )
+    {
+        request.insert("_entryBreakpoint",true);
+        m_pendingRequests.insert(token,request);
+        QString location = m_entryPoint;
+        location.replace("\\","\\\\");
+        location.replace("\"","\\\"");
+        m_gdb->sendCommand(token,"-break-insert -t \"" + location + "\"");
+    }else
+    {
+        m_pendingRequests.insert(token,request);
+        m_gdb->sendCommand(token,m_breakAtStart ?
+                           "-interpreter-exec console \"starti\"" : "-exec-run");
+    }
 }
 
 void AdapterCore::processExecCommand(const QJsonObject& message, const QString& miCommand)
@@ -225,27 +238,40 @@ void AdapterCore::handleGdbResult(int token, const QString& record)
 
     if (record.startsWith("error")) {
         QString errMsg = extractMiValue(record, "msg");
-
-        // Tell the IDE the target is actually stopped due to an error
-        QJsonObject body;
-        body.insert("reason", "exception"); // "exception" forces IDEs to pay attention
-        body.insert("text", errMsg);
-        body.insert("threadId", 1);
-        body.insert("allThreadsStopped", true);
-        sendDapEvent("stopped", body);
-
-        // Print the error to the IDE console in red
         QJsonObject outBody;
         outBody.insert("category", "stderr");
         outBody.insert("output", "GDB Execution Error: " + errMsg + "\n");
         sendDapEvent("output", outBody);
+        if( m_pendingRequests.contains(token) )
+        {
+            const QJsonObject request = m_pendingRequests.take(token);
+            QJsonObject error;
+            error.insert("id",1);
+            error.insert("format",errMsg);
+            QJsonObject body;
+            body.insert("error",error);
+            sendDapResponse(request,false,body);
+            const QString command = request.value("command").toString();
+            if( command == "configurationDone" || command == "launch" )
+                sendDapEvent("terminated");
+        }
+        return;
     }
 
     if (m_pendingRequests.contains(token)) {
         QJsonObject originalRequest = m_pendingRequests.take(token);
         QString command = originalRequest.value("command").toString();
+        if( originalRequest.value("_entryBreakpoint").toBool() )
+        {
+            originalRequest.remove("_entryBreakpoint");
+            const int nextToken = m_gdbTokenSeq++;
+            m_pendingRequests.insert(nextToken,originalRequest);
+            m_gdb->sendCommand(nextToken,"-exec-run");
+            return;
+        }
 
-        if (command == "launch" || command == "continue" || command == "next" || command == "stepIn" || command == "stepOut") {
+        if (command == "launch" || command == "configurationDone" || command == "continue" ||
+                command == "next" || command == "stepIn" || command == "stepOut") {
             bool success = record.startsWith("running") || record.startsWith("done");
             sendDapResponse(originalRequest, success);
         }
@@ -369,11 +395,7 @@ void AdapterCore::handleGdbAsync(char type, const QString& record)
         {
             QJsonObject body;
             QString exitCodeStr = extractMiValue(record, "exit-code");
-
-            if (!exitCodeStr.isEmpty()) {
-                // "01" will be parsed as 1
-                body.insert("exitCode", exitCodeStr.toInt());
-            }
+            body.insert("exitCode",exitCodeStr.isEmpty() ? 0 : exitCodeStr.toInt(0,8));
 
             // DAP requires two events for a clean shutdown:
             sendDapEvent("exited", body);       // Tells the IDE the exit code

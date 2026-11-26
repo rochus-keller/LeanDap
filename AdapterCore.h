@@ -77,6 +77,7 @@ private:
     int m_nextVarRef;
     bool m_standalone;
     bool m_breakAtStart;
+    QString m_entryPoint;
     QMap<int, VarNode> m_varNodes;
 
     // GDB Token -> original DAP Request that triggered it

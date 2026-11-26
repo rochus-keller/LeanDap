@@ -35,7 +35,8 @@ namespace Dap {
         ~DebuggerInt();
 
         // adapterPath is ignored here
-        bool open(const QString& programPath, const QStringList& args = QStringList(), bool stopAtEntry = false);
+        bool open(const QString& programPath, const QStringList& args = QStringList(),
+                  bool stopAtEntry = false, const QString& entryPoint = QString());
         void close();
         bool isOpen() const;
 
